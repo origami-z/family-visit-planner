@@ -21,11 +21,12 @@ import {
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 export function CloudSyncCard() {
-  const { state, sync, importData } = useFamilyPlanner()
+  const { state, sync, importData, sharedCopy } = useFamilyPlanner()
   const [backups, setBackups] = useState<Array<CloudBackup> | null>(null)
   const [backupError, setBackupError] = useState(false)
 
-  if (sync.status === 'unavailable') return null
+  // Everything here is about the user's own data, not a shared copy
+  if (sync.status === 'unavailable' || sharedCopy?.mode === 'view') return null
 
   const handleShowBackups = async () => {
     setBackupError(false)
