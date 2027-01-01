@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { isPlannerState } from '@/lib/plannerSync'
+import { buildShareLink } from '@/lib/shareLink'
 
 export function SettingsView() {
   const { state, updateGlobalSettings, importData, exportData } =
@@ -104,10 +105,8 @@ export function SettingsView() {
   }
 
   const handleShareURL = () => {
-    const data = exportData()
-    console.log('data', data)
-    const encoded = encodeURIComponent(JSON.stringify(data))
-    const url = `${window.location.origin}?data=${encoded}`
+    const appUrl = new URL(import.meta.env.BASE_URL, window.location.origin)
+    const url = buildShareLink(exportData(), appUrl.href)
 
     navigator.clipboard.writeText(url).then(() => {
       alert('Shareable link copied to clipboard!')
