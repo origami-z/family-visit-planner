@@ -1,11 +1,40 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { ReactNode } from 'react'
+import type { CloudSync } from '@/hooks/useCloudSync'
+import type { CloudStore } from '@/lib/cloudStore'
 import type {
   FamilyMember,
   GlobalSettings,
   PlannerState,
   Trip,
 } from '@/types/planner'
+import { CLOUD_LINKED_KEY, useCloudSync } from '@/hooks/useCloudSync'
+import {
+  defaultState,
+  diffPlanner,
+  hasChanges,
+  isEmptyPlanner,
+} from '@/lib/plannerSync'
+
+/** Data from a share link that the user hasn't accepted or dismissed yet */
+export interface SharedCopy {
+  /** `view`: `state` shows the shared data and edits only affect that copy */
+  mode: 'ask' | 'view'
+  data: PlannerState
+  /** The user's own data, untouched by the shared copy */
+  ownState: PlannerState
+  view: () => void
+  ask: () => void
+  replaceOwn: () => void
+  discard: () => void
+}
 
 interface FamilyPlannerContextType {
   state: PlannerState
@@ -16,8 +45,11 @@ interface FamilyPlannerContextType {
   updateTrip: (id: string, trip: Partial<Trip>) => void
   deleteTrip: (id: string) => void
   updateGlobalSettings: (settings: Partial<GlobalSettings>) => void
-  importData: (data: PlannerState) => void
+  /** Replaces all data; the previous data is backed up first when synced */
+  importData: (data: PlannerState, backupLabel?: string) => void
   exportData: () => PlannerState
+  sync: CloudSync
+  sharedCopy: SharedCopy | null
 }
 
 const FamilyPlannerContext = createContext<FamilyPlannerContextType | null>(
@@ -25,18 +57,6 @@ const FamilyPlannerContext = createContext<FamilyPlannerContextType | null>(
 )
 
 const STORAGE_KEY = 'family-planner-data'
-
-const defaultState: PlannerState = {
-  members: [],
-  trips: [],
-  globalSettings: {
-    warnings: {
-      enabled: true,
-      rules: [],
-    },
-    yearLimit: 180,
-  },
-}
 
 function storeState(state: PlannerState) {
   if (typeof window === 'undefined') return
@@ -71,40 +91,102 @@ function migrateData(oldData: any): PlannerState {
   return oldData as PlannerState
 }
 
-export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<PlannerState>(() => {
+function readStoredState(): PlannerState {
+  const stored = localStorage.getItem(STORAGE_KEY)
+  if (stored) {
+    try {
+      // wrap `migrateData()` if need to change data model
+      return JSON.parse(stored)
+    } catch {
+      return defaultState
+    }
+  }
+  return defaultState
+}
+
+export function FamilyPlannerProvider({
+  children,
+  loadCloudStore,
+  sharedData,
+  onSharedDataDone,
+}: {
+  children: ReactNode
+  /** Omit to keep the data on this device only */
+  loadCloudStore?: () => Promise<CloudStore>
+  /** Data from the share link that opened the app */
+  sharedData?: PlannerState | null
+  /** Called once the shared data was accepted or dismissed */
+  onSharedDataDone?: () => void
+}) {
+  const [ownState, setOwnState] = useState<PlannerState>(() => {
     if (typeof window === 'undefined') return defaultState
 
-    const stored = localStorage.getItem(STORAGE_KEY)
-
-    if (stored) {
-      try {
-        // wrap `migrateData()` if need to change data model
-        return JSON.parse(stored)
-      } catch {
-        return defaultState
-      }
-    }
-    return defaultState
+    const own = readStoredState()
+    // Nothing of the user's to lose, so there is nothing to ask
+    return sharedData &&
+      isEmptyPlanner(own) &&
+      !localStorage.getItem(CLOUD_LINKED_KEY)
+      ? sharedData
+      : own
   })
+  const [shared, setShared] = useState<Pick<
+    SharedCopy,
+    'mode' | 'data'
+  > | null>(() =>
+    sharedData && hasChanges(diffPlanner(ownState, sharedData))
+      ? { mode: 'ask', data: sharedData }
+      : null,
+  )
+  const viewing = shared?.mode === 'view'
+  const state = viewing ? shared.data : ownState
 
   useEffect(() => {
-    storeState(state)
-  }, [state])
+    storeState(ownState)
+  }, [ownState])
+
+  const sharedDone = !!sharedData && shared === null
+  useEffect(() => {
+    if (sharedDone) onSharedDataDone?.()
+  }, [sharedDone, onSharedDataDone])
+
+  const stateRef = useRef(ownState)
+  const replaceState = useCallback((next: PlannerState) => {
+    stateRef.current = next
+    setOwnState(next)
+  }, [])
+  const { sync, push } = useCloudSync(loadCloudStore, stateRef, replaceState)
+
+  const commitOwn = (
+    update: (prev: PlannerState) => PlannerState,
+    backupLabel?: string,
+  ) => {
+    const prev = stateRef.current
+    const next = update(prev)
+    replaceState(next)
+    push(prev, next, backupLabel)
+  }
+
+  const commit = (update: (prev: PlannerState) => PlannerState) => {
+    if (viewing) {
+      setShared((prev) => prev && { ...prev, data: update(prev.data) })
+    } else {
+      commitOwn(update)
+    }
+  }
 
   const addMember = (member: Omit<FamilyMember, 'id'>) => {
     const newMember: FamilyMember = {
       ...member,
       id: crypto.randomUUID(),
     }
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       members: [...prev.members, newMember],
     }))
   }
 
   const updateMember = (id: string, updates: Partial<FamilyMember>) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       members: prev.members.map((m) =>
         m.id === id ? { ...m, ...updates } : m,
@@ -113,7 +195,7 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
   }
 
   const deleteMember = (id: string) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       members: prev.members.filter((m) => m.id !== id),
       trips: prev.trips
@@ -130,28 +212,28 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
       ...trip,
       id: crypto.randomUUID(),
     }
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       trips: [...prev.trips, newTrip],
     }))
   }
 
   const updateTrip = (id: string, updates: Partial<Trip>) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       trips: prev.trips.map((t) => (t.id === id ? { ...t, ...updates } : t)),
     }))
   }
 
   const deleteTrip = (id: string) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       trips: prev.trips.filter((t) => t.id !== id),
     }))
   }
 
   const updateGlobalSettings = (settings: Partial<GlobalSettings>) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       globalSettings: {
         ...prev.globalSettings,
@@ -160,8 +242,19 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
     }))
   }
 
-  const importData = (data: PlannerState) => {
-    setState(data)
+  const importData = (data: PlannerState, backupLabel = 'Before import') => {
+    // Always meant for the user's own data, so stop viewing a shared copy
+    commitOwn(() => data, backupLabel)
+    setShared(null)
+  }
+
+  const sharedCopy: SharedCopy | null = shared && {
+    ...shared,
+    ownState,
+    view: () => setShared({ ...shared, mode: 'view' }),
+    ask: () => setShared({ ...shared, mode: 'ask' }),
+    replaceOwn: () => importData(shared.data, 'Before using a shared link'),
+    discard: () => setShared(null),
   }
 
   const exportData = () => state
@@ -185,6 +278,8 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
         updateGlobalSettings,
         importData,
         exportData,
+        sync,
+        sharedCopy,
       }}
     >
       {children}

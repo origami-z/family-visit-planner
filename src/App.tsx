@@ -1,29 +1,47 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import { FamilyPlannerProvider } from '@/context/FamilyPlannerContext'
 import { ThemeProvider } from '@/context/ThemeContext'
+import { readShareLink } from '@/lib/shareLink'
 import { AppRouter } from '@/router'
 
 import './styles.css'
 
+// Loaded separately so the planner shows up without waiting for Firebase
+const loadCloudStore = () =>
+  import('@/lib/firebaseStore').then((m) => m.getFirebaseStore())
+
+function openShareLink() {
+  try {
+    return { data: readShareLink(window.location.search), damaged: false }
+  } catch {
+    return { data: null, damaged: true }
+  }
+}
+
+/** Takes the shared data out of the address, so a reload doesn't ask again. */
+function clearShareLink() {
+  if (!window.location.search) return
+  const { pathname, hash } = window.location
+  window.history.replaceState(window.history.state, '', pathname + hash)
+}
+
 export default function App() {
+  const [link] = useState(openShareLink)
+
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search)
-    const dataParam = urlParams.get('data')
-    if (dataParam) {
-      try {
-        const decoded = JSON.parse(decodeURI(dataParam))
-        localStorage.setItem('family-planner-data', JSON.stringify(decoded))
-        window.location.href = import.meta.env.BASE_URL
-      } catch (error) {
-        console.error('Error loading shared data:', error)
-      }
-    }
-  }, [])
+    if (!link.damaged) return
+    clearShareLink()
+    alert('This shared link is damaged or incomplete. Ask for a new one.')
+  }, [link])
 
   return (
     <ThemeProvider>
-      <FamilyPlannerProvider>
+      <FamilyPlannerProvider
+        loadCloudStore={loadCloudStore}
+        sharedData={link.data}
+        onSharedDataDone={clearShareLink}
+      >
         <AppRouter />
       </FamilyPlannerProvider>
     </ThemeProvider>

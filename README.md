@@ -21,3 +21,24 @@ Notes:
 
 - The workflow sets `VITE_BASE_PATH` automatically to `/<repo>/`. If you need a different base path, set `VITE_BASE_PATH` in the workflow or in your build environment.
 - After the first successful run you can find your site at `https://<owner>.github.io/<repo>/` (replace `<owner>` and `<repo>` accordingly).
+
+## Family cloud sync (Firebase)
+
+Data is always kept in the browser's local storage. Signing in with Google under **Settings → Family Cloud Sync** also saves it to Cloud Firestore and shares it with the family.
+
+- The shared data is one document, `families/main`. Edits save only the members or trips that changed, so two people can edit at the same time.
+- Before the first change of each day, and before any import or restore, a copy is saved to `families/main/backups`. Restore one from the same settings card.
+- The Firebase config in `src/lib/firebaseStore.ts` is public by design. Access is controlled only by the rules below, published in the Firebase console under **Firestore Database → Rules**. Keep the real emails out of this repository.
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['someone@example.com'];
+    }
+  }
+}
+```

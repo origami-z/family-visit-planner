@@ -1,5 +1,5 @@
 import { IconDownload, IconShare, IconUpload } from '@tabler/icons-react'
-import { useState } from 'react'
+import { CloudSyncCard } from './CloudSyncCard'
 import { ThemeToggle } from './ThemeToggle'
 import { useFamilyPlanner } from '@/context/FamilyPlannerContext'
 import {
@@ -12,14 +12,14 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { isPlannerState } from '@/lib/plannerSync'
+import { buildShareLink } from '@/lib/shareLink'
 
 export function SettingsView() {
   const { state, updateGlobalSettings, importData, exportData } =
     useFamilyPlanner()
-  const [yearLimit, setYearLimit] = useState(state.globalSettings.yearLimit)
 
   const handleYearLimitChange = (value: number) => {
-    setYearLimit(value)
     updateGlobalSettings({ yearLimit: value })
   }
 
@@ -94,6 +94,7 @@ export function SettingsView() {
     reader.onload = (event) => {
       try {
         const data = JSON.parse(event.target?.result as string)
+        if (!isPlannerState(data)) throw new Error('Not a planner export')
         importData(data)
         alert('Data imported successfully!')
       } catch (error) {
@@ -104,10 +105,8 @@ export function SettingsView() {
   }
 
   const handleShareURL = () => {
-    const data = exportData()
-    console.log('data', data)
-    const encoded = encodeURIComponent(JSON.stringify(data))
-    const url = `${window.location.origin}?data=${encoded}`
+    const appUrl = new URL(import.meta.env.BASE_URL, window.location.origin)
+    const url = buildShareLink(exportData(), appUrl.href)
 
     navigator.clipboard.writeText(url).then(() => {
       alert('Shareable link copied to clipboard!')
@@ -143,7 +142,7 @@ export function SettingsView() {
             <Input
               id="yearLimit"
               type="number"
-              value={yearLimit}
+              value={state.globalSettings.yearLimit}
               onChange={(e) => handleYearLimitChange(Number(e.target.value))}
               min={1}
               max={365}
@@ -154,6 +153,8 @@ export function SettingsView() {
           </div>
         </CardContent>
       </Card>
+
+      <CloudSyncCard />
 
       <Card>
         <CardHeader>
