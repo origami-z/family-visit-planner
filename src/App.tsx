@@ -6,6 +6,10 @@ import { AppRouter } from '@/router'
 
 import './styles.css'
 
+// Loaded separately so the planner shows up without waiting for Firebase
+const loadCloudStore = () =>
+  import('@/lib/firebaseStore').then((m) => m.getFirebaseStore())
+
 export default function App() {
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search)
@@ -23,7 +27,7 @@ export default function App() {
 
   return (
     <ThemeProvider>
-      <FamilyPlannerProvider>
+      <FamilyPlannerProvider loadCloudStore={loadCloudStore}>
         <AppRouter />
       </FamilyPlannerProvider>
     </ThemeProvider>

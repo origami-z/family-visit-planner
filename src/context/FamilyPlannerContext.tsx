@@ -1,11 +1,22 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { ReactNode } from 'react'
+import type { CloudSync } from '@/hooks/useCloudSync'
+import type { CloudStore } from '@/lib/cloudStore'
 import type {
   FamilyMember,
   GlobalSettings,
   PlannerState,
   Trip,
 } from '@/types/planner'
+import { useCloudSync } from '@/hooks/useCloudSync'
+import { defaultState } from '@/lib/plannerSync'
 
 interface FamilyPlannerContextType {
   state: PlannerState
@@ -16,8 +27,10 @@ interface FamilyPlannerContextType {
   updateTrip: (id: string, trip: Partial<Trip>) => void
   deleteTrip: (id: string) => void
   updateGlobalSettings: (settings: Partial<GlobalSettings>) => void
-  importData: (data: PlannerState) => void
+  /** Replaces all data; the previous data is backed up first when synced */
+  importData: (data: PlannerState, backupLabel?: string) => void
   exportData: () => PlannerState
+  sync: CloudSync
 }
 
 const FamilyPlannerContext = createContext<FamilyPlannerContextType | null>(
@@ -25,18 +38,6 @@ const FamilyPlannerContext = createContext<FamilyPlannerContextType | null>(
 )
 
 const STORAGE_KEY = 'family-planner-data'
-
-const defaultState: PlannerState = {
-  members: [],
-  trips: [],
-  globalSettings: {
-    warnings: {
-      enabled: true,
-      rules: [],
-    },
-    yearLimit: 180,
-  },
-}
 
 function storeState(state: PlannerState) {
   if (typeof window === 'undefined') return
@@ -71,7 +72,14 @@ function migrateData(oldData: any): PlannerState {
   return oldData as PlannerState
 }
 
-export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
+export function FamilyPlannerProvider({
+  children,
+  loadCloudStore,
+}: {
+  children: ReactNode
+  /** Omit to keep the data on this device only */
+  loadCloudStore?: () => Promise<CloudStore>
+}) {
   const [state, setState] = useState<PlannerState>(() => {
     if (typeof window === 'undefined') return defaultState
 
@@ -92,19 +100,36 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
     storeState(state)
   }, [state])
 
+  const stateRef = useRef(state)
+  const replaceState = useCallback((next: PlannerState) => {
+    stateRef.current = next
+    setState(next)
+  }, [])
+  const { sync, push } = useCloudSync(loadCloudStore, stateRef, replaceState)
+
+  const commit = (
+    update: (prev: PlannerState) => PlannerState,
+    backupLabel?: string,
+  ) => {
+    const prev = stateRef.current
+    const next = update(prev)
+    replaceState(next)
+    push(prev, next, backupLabel)
+  }
+
   const addMember = (member: Omit<FamilyMember, 'id'>) => {
     const newMember: FamilyMember = {
       ...member,
       id: crypto.randomUUID(),
     }
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       members: [...prev.members, newMember],
     }))
   }
 
   const updateMember = (id: string, updates: Partial<FamilyMember>) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       members: prev.members.map((m) =>
         m.id === id ? { ...m, ...updates } : m,
@@ -113,7 +138,7 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
   }
 
   const deleteMember = (id: string) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       members: prev.members.filter((m) => m.id !== id),
       trips: prev.trips
@@ -130,28 +155,28 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
       ...trip,
       id: crypto.randomUUID(),
     }
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       trips: [...prev.trips, newTrip],
     }))
   }
 
   const updateTrip = (id: string, updates: Partial<Trip>) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       trips: prev.trips.map((t) => (t.id === id ? { ...t, ...updates } : t)),
     }))
   }
 
   const deleteTrip = (id: string) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       trips: prev.trips.filter((t) => t.id !== id),
     }))
   }
 
   const updateGlobalSettings = (settings: Partial<GlobalSettings>) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       globalSettings: {
         ...prev.globalSettings,
@@ -160,8 +185,8 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
     }))
   }
 
-  const importData = (data: PlannerState) => {
-    setState(data)
+  const importData = (data: PlannerState, backupLabel = 'Before import') => {
+    commit(() => data, backupLabel)
   }
 
   const exportData = () => state
@@ -185,6 +210,7 @@ export function FamilyPlannerProvider({ children }: { children: ReactNode }) {
         updateGlobalSettings,
         importData,
         exportData,
+        sync,
       }}
     >
       {children}
