@@ -19,6 +19,7 @@ How it works:
 
 Notes:
 
+- In **Settings → Pages → Build and deployment**, **Source** must be **GitHub Actions**. With "Deploy from a branch", GitHub publishes the unbuilt source over the built app, and the site is a blank page with a 404 for `/src/main.tsx`. Changing the repository's visibility can reset this setting; after fixing it, re-run the "Deploy to GitHub Pages" workflow.
 - The workflow sets `VITE_BASE_PATH` automatically to `/<repo>/`. If you need a different base path, set `VITE_BASE_PATH` in the workflow or in your build environment.
 - After the first successful run you can find your site at `https://<owner>.github.io/<repo>/` (replace `<owner>` and `<repo>` accordingly).
 
